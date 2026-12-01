@@ -1,0 +1,16 @@
+import { keccak256, processorFacts, dryRun, tapeoutGas, PROCESSORS } from '../processor.js';
+import { parseSheet, compile, suggestRows, evaluate, toBits, pack, unpack, fromBits } from '../rules.js';
+console.log('keccak("")', keccak256(new Uint8Array()).slice(0, 16), 'abc', keccak256(new TextEncoder().encode('abc')).slice(0, 16));
+const src = `input volume 0..1023\ninput maker yes/no\noutput tier 0..3 = 3 if volume >= 500, 2 if volume >= 100, 1 if volume >= 20, else 0\noutput rebate = maker and volume >= 100`;
+const sh = parseSheet(src), c = compile(sh), rows = suggestRows(sh, 10);
+const cpu = PROCESSORS[0].address;
+const f = await processorFacts(cpu);
+console.log('facts', f.name, 'fee', Number(f.fee) / 1e18, 'next', f.nextId, 'gasPrice gwei', Number(f.gasPrice) / 1e9, 'transistors', f.transistors);
+const r = await dryRun(cpu, f, c.netlist, c.nIn, c.nOut, rows.map((v) => pack(toBits(c.layout, v, c.nIn))));
+console.log('dry run ok', r.ok, 'id', r.id, 'tapeoutGas', r.tapeoutGas, r.reason || '');
+let agree = 0;
+rows.forEach((v, i) => { const want = evaluate(sh, v); const got = fromBits(c.outLayout, unpack(r.outs[i], c.nOut)); const ok = want.tier === got.tier && want.rebate === got.rebate; agree += ok; if (i < 4) console.log(JSON.stringify(v), 'want', JSON.stringify(want), 'chain', JSON.stringify(got), 'gas', r.evalGas[i]); });
+console.log('agree', agree, '/', rows.length);
+console.log('tapeout tx gas', await tapeoutGas(cpu, f, c.netlist, c.nIn, c.nOut));
+const bad = new Uint8Array([0, 0, 0, 9, 0, 0, 2]);
+console.log('bad netlist', JSON.stringify(await dryRun(cpu, f, bad, 1, 1, [new Uint8Array([1])])));
